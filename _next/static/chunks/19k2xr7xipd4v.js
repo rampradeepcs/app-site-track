@@ -1,0 +1,1 @@
+(globalThis.TURBOPACK||(globalThis.TURBOPACK=[])).push(["object"==typeof document?document.currentScript:void 0,75501,e=>{"use strict";var t=e.i(43476),r=e.i(55562);e.s(["default",0,function({children:e}){return(0,t.jsx)(r.FeatureGate,{feature:"workTenders",children:e})}])}]);
