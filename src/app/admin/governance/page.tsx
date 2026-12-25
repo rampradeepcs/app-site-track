@@ -8,7 +8,7 @@
 import { useMemo, useState } from "react";
 import { ScreenHeader } from "@/components/shell";
 import { ThemeControl } from "@/components/ThemeControl";
-import { Field, KpiCard, SectionTitle } from "@/components/ui";
+import { Field, KpiCard, SectionTitle, Toggle } from "@/components/ui";
 import { fmtDateLong, fmtTime, todayISO } from "@/lib/format";
 import { downloadCSV, toCSV } from "@/lib/reports";
 import { useWorkforce } from "@/lib/store";
@@ -23,7 +23,7 @@ import { useRouter } from "next/navigation";
 import { ERASE_DEVICE, confirmDestructive } from "@/lib/confirm";
 
 export default function AdminGovernance() {
-  const { state, updateSettings, eraseLocalData, logout } = useWorkforce();
+  const { state, updateSettings, setProjectCrewOnMap, eraseLocalData, logout } = useWorkforce();
   const router = useRouter();
   const [auditFilter, setAuditFilter] = useState("");
 
@@ -129,12 +129,60 @@ export default function AdminGovernance() {
           </div>
         </div>
 
+        {/* Whether checked-in workers see each other on the shift map. Per
+            project, because one client's site may be fine with it and
+            another's may not; stored on the project so every phone gets it. */}
+        <div className="wf-card flex flex-col gap-3 p-4">
+          <div>
+            <SectionTitle>Crew on employees&apos; maps</SectionTitle>
+            <p className="mt-1 text-[0.76rem] leading-snug text-[var(--wf-muted)]">
+              While checked in, an employee sees co-workers who are inside the
+              same site boundary. Turn it off to show each person only their
+              own position. Sites that don&apos;t track inside the boundary
+              never show crew.
+            </p>
+          </div>
+          {state.projects.length === 0 ? (
+            <p className="text-[0.8rem] text-[var(--wf-muted)]">No projects yet.</p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-[var(--wf-line)]">
+              {state.projects.map((p) => {
+                const offsite = p.trackingMode === "outside-only";
+                const on = p.rules.showCrewOnMap !== false;
+                return (
+                  <li key={p.id} className="flex items-center gap-3 py-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[0.86rem] font-semibold">{p.name}</p>
+                      <p className="text-[0.7rem] text-[var(--wf-muted)]">
+                        {offsite
+                          ? "Not tracked inside the boundary — no crew shown"
+                          : on
+                            ? "Crew shown"
+                            : "Crew hidden"}
+                      </p>
+                    </div>
+                    {!offsite && (
+                      <Toggle
+                        checked={on}
+                        onChange={(next) => setProjectCrewOnMap(p.id, next)}
+                        label={`Show crew on employees' maps at ${p.name}`}
+                      />
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
         {/* privacy & access */}
         <div className="wf-inset flex items-start gap-2.5 px-3.5 py-3 text-[0.78rem] leading-relaxed text-[var(--wf-muted)]">
           <IShield size={16} className="mt-0.5 shrink-0 text-[var(--wf-violet)]" />
           <span>
             <strong className="text-[var(--wf-fg)]">Access model.</strong>{" "}
-            Employees see only their own records. Managers see the projects they
+            Employees see only their own records — plus, while checked in,
+            co-workers inside the same site on the map, where that is on above.
+            Managers see the projects they
             run. The product owner sees everything and is the only role that can
             change roles. Location is captured strictly between check-in and
             checkout, and every geofence, assignment and role change lands in

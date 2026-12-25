@@ -545,6 +545,8 @@ interface StoreApi {
   ) => void;
   saveVehicle: (employeeId: string, vehicle: Vehicle | null) => void;
   setProjectTravelTracking: (projectId: string, on: boolean) => void;
+  /** Admin only: whether checked-in employees see co-workers on the map. */
+  setProjectCrewOnMap: (projectId: string, on: boolean) => void;
   addPayrollAdjustment: (
     month: string,
     employeeId: string,
@@ -3299,6 +3301,32 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     [mutate],
   );
 
+  const setProjectCrewOnMap = useCallback(
+    (projectId: string, on: boolean) => {
+      const role = stateRef.current?.session?.role;
+      if (role !== "admin" && role !== "superadmin") {
+        showToast("Only an admin can change who sees the crew map", "danger");
+        return;
+      }
+      mutate((s) => ({
+        ...s,
+        projects: s.projects.map((p) =>
+          p.id === projectId ? { ...p, rules: { ...p.rules, showCrewOnMap: on } } : p,
+        ),
+        audit: [
+          auditLine(s, "project.crew-map", projectId, on ? "crew shown on map" : "crew hidden from map"),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      const project = stateRef.current?.projects.find((p) => p.id === projectId);
+      if (project) {
+        persist("save the crew map setting", () => upsertProject(project));
+        showToast(on ? `Crew shown on ${project.name}` : `Crew hidden on ${project.name}`);
+      }
+    },
+    [mutate],
+  );
+
   const submitWorkUpdate = useCallback(
     (u: Partial<WorkUpdate> & { description: string }) => {
       const s = stateRef.current;
@@ -4979,6 +5007,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     decideFoodAllowance,
     saveVehicle,
     setProjectTravelTracking,
+    setProjectCrewOnMap,
     submitWorkUpdate,
     saveEmployee,
     removeUser,

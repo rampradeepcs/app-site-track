@@ -163,8 +163,9 @@ export default function EmployeeHome() {
    * same project, and only people whose last fix is inside the boundary. A
    * project tracked `outside-only` records nobody inside the boundary, so the
    * only fixes it has are people away from site — which is exactly what a
-   * co-worker has no business seeing — and it shows no crew at all. The
-   * choice to hide them is the viewer's and stays on this phone.
+   * co-worker has no business seeing — and it shows no crew at all. An admin
+   * can turn the view off per project (Governance); within that, the choice
+   * to hide them is the viewer's and stays on this phone.
    */
   const [showCrew, setShowCrew] = useState(() => {
     try {
@@ -186,6 +187,7 @@ export default function EmployeeHome() {
     const pid = openShift?.checkIn ? openShift.projectId : null;
     const site = pid ? state.projects.find((p) => p.id === pid) : null;
     if (!site || !currentUser || site.trackingMode === "outside-only") return [];
+    if (site.rules.showCrewOnMap === false) return [];
     // Inside the boundary only: someone out on a material run is still on
     // shift, but where they are on the road is not the crew's to watch.
     return liveBoard(state, site.id, now).filter((b) => {

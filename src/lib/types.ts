@@ -210,6 +210,13 @@ export interface Project {
     /** Minutes outside the fence before an exit alert is raised. */
     exitAlertMinutes: number;
     autoCheckoutHours: number;
+    /**
+     * Whether a checked-in employee sees co-workers on this site on their
+     * shift map. An admin's call, per project. Absent reads as on — the
+     * crew view shipped on — so only `false` hides it. Kept in `rules`
+     * because that column is already free-form, so no migration is needed.
+     */
+    showCrewOnMap?: boolean;
   };
   createdAt: number;
 }
