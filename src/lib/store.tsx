@@ -26,6 +26,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type SetStateAction,
 } from "react";
 import {
   checkGeofence,
@@ -710,7 +711,7 @@ export function useWorkforce(): StoreApi {
 /* -------------------------------------------------------------- provider */
 
 export function WorkforceProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<WorkforceState | null>(null);
+  const [state, setRenderedState] = useState<WorkforceState | null>(null);
   /* Ids of audit entries and alerts already on the server (or already on
      this device before a backend was involved). Whatever appears in state
      beyond these is new here and is written. */
@@ -740,12 +741,23 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
    * it from what the server actually returned.
    */
   const syncedShiftsRef = useRef<Set<string>>(new Set());
+  /**
+   * The state as it stands right now, and the only way to change it.
+   *
+   * The ref is written here, at the change, not in an effect after the
+   * commit. The effect ran one render late, so anything that changed the
+   * state and then read it back to save it — approving overtime, closing
+   * payroll, a vehicle, a site boundary — sent the server the row from
+   * before its own change. The screen was right, the database was not, and
+   * the next reload took the change back.
+   */
   const stateRef = useRef<WorkforceState | null>(null);
+  const setState = useCallback((next: SetStateAction<WorkforceState | null>) => {
+    stateRef.current = typeof next === "function" ? next(stateRef.current) : next;
+    setRenderedState(stateRef.current);
+  }, []);
   const fixRef = useRef<LiveFix | null>(null);
   const simRef = useRef<SimScenario>("approach");
-  useEffect(() => {
-    stateRef.current = state;
-  }, [state]);
   useEffect(() => {
     fixRef.current = fix;
   }, [fix]);
@@ -917,7 +929,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
           console.error("[Workfence] Tender hydration failed; keeping local state.", err);
         }),
     ]);
-  }, []);
+  }, [setState]);
 
   /**
    * The real session ended without anyone pressing sign out.
@@ -942,7 +954,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
       // pushed here either.
       void forgetThisDevice("ended");
     },
-    [],
+    [setState],
   );
 
   /* hydrate on the client only — the seed depends on Date.now() */
@@ -1005,7 +1017,6 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     }
     // One-time client hydration: localStorage isn't available during SSR,
     // so the initial state has to land in an effect.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     setState(next);
 
     // Live mode: replace the local people/projects/attendance with the
@@ -1040,6 +1051,8 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
           if (!live) endSessionLocally();
         });
       }
+      // Async: it waits for the server before it sets anything.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       void reloadFromBackend();
       const off = onAuthChange((event) => {
         if (event === "signed-in") void reloadFromBackend();
@@ -1143,7 +1156,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
 
   const mutate = useCallback((fn: (s: WorkforceState) => WorkforceState) => {
     setState((s) => (s ? fn(s) : s));
-  }, []);
+  }, [setState]);
 
   /* ------------------------------------------------------------ helpers */
 
@@ -1821,7 +1834,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     );
     knownAuditRef.current = null;
     knownNotifRef.current = null;
-  }, []);
+  }, [setState]);
 
   const enterCompany = useCallback(
     async (orgId: string): Promise<User> => {
@@ -1871,7 +1884,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
       void refreshMyCompanies().catch(() => {});
       return me;
     },
-    [clearCompanyData, reloadFromBackend],
+    [clearCompanyData, reloadFromBackend, setState],
   );
 
   const switchCompany = useCallback(
@@ -3487,7 +3500,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
    * The roster is a parameter, and that is the whole point. This used to read
    * it back from stateRef after the mutation, on the reasoning that the ref
    * holds what actually landed rather than what the caller intended. The ref
-   * is assigned in an effect, so it is one commit behind: a caller that
+   * was assigned in an effect then, so it was one commit behind: a caller that
    * mutates and syncs in the same tick reads the state from BEFORE its own
    * change and sends that.
    *
@@ -3764,7 +3777,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
   const setTeamStatus = useCallback(
     (teamId: string, status: LabourTeamStatus) => {
       /* Built before the mutation, so the same row goes to state and to
-         Postgres — stateRef lags a render and would push the old status. */
+         Postgres. */
       const before = stateRef.current?.labourTeams.find((t) => t.id === teamId);
       if (before) {
         persist(
@@ -3803,9 +3816,8 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       const orgId = st.labourTeams.find((t) => t.id === teamId)?.orgId ?? "";
 
-      /* Built here, not read back from state after the mutation: stateRef is
-         synced in an effect and so lags a render, and a push that reads it
-         immediately would send the previous state. */
+      /* Built here, so the rows that reach state and the rows that reach
+         Postgres are the same ones. */
       const rows: LabourTeamMember[] = fresh.map((employeeId) => ({
         id: rid("tm"),
         orgId,
@@ -5019,15 +5031,12 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
        * The roster to send is worked out here, from the state as it stands
        * before the change, rather than read back afterwards.
        *
-       * Reading it back was the bug: stateRef is assigned in an effect, so a
-       * handler that mutates and syncs in the same tick sees the state from
-       * before its own change and sends that. Every assignment went to
+       * Reading it back was the bug: stateRef was assigned in an effect then,
+       * so a handler that mutated and synced in the same tick saw the state
+       * from before its own change and sent that. Every assignment went to
        * Postgres one person short, and the next assignment carried the
        * previous one in — so it looked like it worked, one action late,
        * and the last person added was simply never written.
-       *
-       * Deriving it inside the mutate callback is no good either: mutate is
-       * setState, and React runs the updater during render, not at the call.
        */
       const before = stateRef.current?.projects.find((p) => p.id === projectId);
       mutate((s) => {
@@ -5483,7 +5492,7 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     }
     setFix(null);
     setState(buildSeedState());
-  }, []);
+  }, [setState]);
 
   if (!state) {
     // Consistent SSR + first client render; hydrate happens in the effect.
