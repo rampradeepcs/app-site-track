@@ -69,7 +69,13 @@ function LiveInner() {
   const [query, setQuery] = useState("");
   const [dept, setDept] = useState<string | null>(null);
 
-  const working = board.filter((b) => b.state === "working" && b.lastPoint);
+  // Everyone checked in here, placed at their last fix — or, until the first
+  // fix arrives (or when the phone stops sending them), at the spot they
+  // checked in. Requiring a fix dropped those people altogether: the
+  // dashboard said six on site while this map said "Nobody is checked in".
+  const working = board.filter(
+    (b) => b.state === "working" && (b.lastPoint || b.attendance?.checkIn?.coords),
+  );
 
   // Counts over everyone on site, before the department filter — so
   // picking one trade does not blank the others (see StatusPills).
@@ -100,21 +106,27 @@ function LiveInner() {
     [tracking, selected, state],
   );
 
-  const markers: MapMarker[] = working.map((b) => ({
-    id: b.user.id,
-    coords: { lat: b.lastPoint!.lat, lng: b.lastPoint!.lng },
-    kind: "worker" as const,
-    hue: b.user.avatarHue,
-    initials: initialsOf(b.user.name),
-    label: `${b.user.name.split(" ")[0]} — ${b.place}`,
-    pulse: true,
-    selected: b.user.id === selectedId,
-    dim: !!selectedId && b.user.id !== selectedId,
-    onClick: () => {
-      setSelectedId(b.user.id);
-      setTracking(false);
-    },
-  }));
+  const markers: MapMarker[] = working.map((b) => {
+    const at = b.lastPoint ?? b.attendance!.checkIn!.coords;
+    return {
+      id: b.user.id,
+      coords: { lat: at.lat, lng: at.lng },
+      kind: "worker" as const,
+      hue: b.user.avatarHue,
+      initials: initialsOf(b.user.name),
+      label: b.lastPoint
+        ? `${b.user.name.split(" ")[0]} — ${b.place}`
+        : `${b.user.name.split(" ")[0]} — checked in here ${fmtTime(b.attendance!.checkIn!.at)}, no GPS since`,
+      // Only a live fix pulses; a check-in spot is where they were, not are.
+      pulse: !!b.lastPoint,
+      selected: b.user.id === selectedId,
+      dim: (!!selectedId && b.user.id !== selectedId) || !b.lastPoint,
+      onClick: () => {
+        setSelectedId(b.user.id);
+        setTracking(false);
+      },
+    };
+  });
 
   const followPoint =
     tracking && selected?.lastPoint
