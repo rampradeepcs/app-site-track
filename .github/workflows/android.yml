@@ -90,7 +90,8 @@ jobs:
       # repository secrets turn this half on:
       #   ANDROID_KEYSTORE_BASE64     the upload keystore, `base64 -i upload.jks`
       #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-      #   SUPABASE_URL, SUPABASE_ANON_KEY   the same pair pages.yml reads
+      #   SUPABASE_URL, SUPABASE_ANON_KEY   the same pair pages.yml reads; the
+      #                               key is the whole sb_publishable_... string
       # Without the keystore every step below is skipped and the run stays
       # green, with the debug APK still delivered.
       #
@@ -111,14 +112,32 @@ jobs:
             echo "::error title=No backend credentials::The upload key is set but SUPABASE_URL or SUPABASE_ANON_KEY is not, so the Play bundle would run in demo mode. Add both repository secrets."
             exit 1
           fi
+          # A key that is present but wrong builds just as cleanly, and ships an
+          # app nobody can sign in to. That happened once, with a key saved
+          # without its sb_publishable_ prefix. Ask the backend before building.
+          status=$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 \
+            --retry 3 --retry-all-errors \
+            -H "apikey: $NEXT_PUBLIC_SUPABASE_ANON_KEY" \
+            "${NEXT_PUBLIC_SUPABASE_URL%/}/auth/v1/settings" || true)
+          case "$status" in
+            200) ;;
+            401|403)
+              echo "::error title=Wrong backend key::Supabase refused SUPABASE_ANON_KEY (HTTP $status). Save the whole publishable key as the secret, including its sb_publishable_ prefix."
+              exit 1 ;;
+            *)
+              echo "::error title=Backend not answering::SUPABASE_URL gave HTTP $status. The Supabase project may be paused, or the URL is wrong."
+              exit 1 ;;
+          esac
           rm -rf .next out
           STATIC_EXPORT=true npm run build
           # A misnamed secret is silent otherwise: the build succeeds and demo
-          # mode ships. Prove the URL reached the bundle.
-          if ! grep -rqF "$NEXT_PUBLIC_SUPABASE_URL" out/_next/static; then
-            echo "::error::The rebuilt web bundle contains no Supabase URL; it would run in demo mode."
-            exit 1
-          fi
+          # mode ships. Prove both values reached the bundle.
+          for value in "$NEXT_PUBLIC_SUPABASE_URL" "$NEXT_PUBLIC_SUPABASE_ANON_KEY"; do
+            if ! grep -rqF -- "$value" out/_next/static; then
+              echo "::error::The rebuilt web bundle is missing the Supabase URL or key; it would not reach the live backend."
+              exit 1
+            fi
+          done
           npx cap copy android
 
       - name: Assemble the signed app bundle and release APK
@@ -168,7 +187,7 @@ jobs:
             echo "Signed with the upload key, built from \`${GITHUB_SHA::7}\` against the live backend. Phone only."
             echo
             echo "- \`$stem.aab\`: upload this in Play Console, under Test and release, to the track's new release."
-            echo "- \`$stem-mapping.txt\`: the R8 mapping. In Play, open the bundle in App bundle explorer, then Downloads, then upload it as the ReTrace mapping file, so crash reports read as source."
+            echo "- \`$stem-mapping.txt\`: the R8 mapping. The bundle already carries it, so Play needs nothing more; this copy is for reading crash reports from the APK."
             echo "- \`$stem-release.apk\`: the same build as an installable APK."
             echo
             echo "Version code **${code}**. Play refuses a version code it has seen before, so bump \`versionCode\` in \`android/app/build.gradle\` before the next upload."
