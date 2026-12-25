@@ -769,16 +769,26 @@ export function SiteMap({
         </span>
       </div>
 
-      {/* OpenStreetMap attribution — required by the ODbL licence */}
-      <a
-        href="https://www.openstreetmap.org/copyright"
-        target="_blank"
-        rel="noreferrer"
-        className="absolute bottom-1.5 right-2 z-10 rounded bg-black/45 px-1.5 py-0.5 text-[0.56rem] font-medium text-white/85 no-underline backdrop-blur-sm"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
-        © OpenStreetMap contributors
-      </a>
+      {/* OpenStreetMap attribution — required by the ODbL licence. A
+          non-interactive map is a thumbnail, usually inside a link to its
+          project, and a link may not contain another link (React reports a
+          hydration error and the browser splits the outer one). There the
+          credit is plain text; the licence asks for the credit, not a link. */}
+      {interactive ? (
+        <a
+          href="https://www.openstreetmap.org/copyright"
+          target="_blank"
+          rel="noreferrer"
+          className="absolute bottom-1.5 right-2 z-10 rounded bg-black/45 px-1.5 py-0.5 text-[0.56rem] font-medium text-white/85 no-underline backdrop-blur-sm"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          © OpenStreetMap contributors
+        </a>
+      ) : (
+        <span className="pointer-events-none absolute bottom-1.5 right-2 z-10 rounded bg-black/45 px-1.5 py-0.5 text-[0.56rem] font-medium text-white/85 backdrop-blur-sm">
+          © OpenStreetMap contributors
+        </span>
+      )}
 
       {children}
     </div>
