@@ -288,10 +288,11 @@ it runs in demo mode, and Play will not take it.
 For Google Play, add six repository secrets: `ANDROID_KEYSTORE_BASE64` (the
 upload keystore, `base64 -i upload.jks`), `ANDROID_KEYSTORE_PASSWORD`,
 `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`, and the `SUPABASE_URL` /
-`SUPABASE_ANON_KEY` pair the Pages deploy reads. The workflow then rebuilds the
-web layer against the live backend and publishes a signed app bundle, its R8
-mapping file and a signed release APK to the `android-play` prerelease. That
-covers the phone app only. Play refuses a version code it has seen before, so
+`SUPABASE_ANON_KEY` pair the Pages deploy reads. Save the whole
+`sb_publishable_...` key: the workflow asks the live backend to accept the pair,
+and stops if it does not. It then rebuilds the web layer against that backend
+and publishes a signed app bundle, its R8 mapping file and a signed release APK
+to the `android-play` prerelease. That covers the phone app only. Play refuses a version code it has seen before, so
 bump `versionCode` in `android/app/build.gradle` before each upload.
 
 ### Permissions
