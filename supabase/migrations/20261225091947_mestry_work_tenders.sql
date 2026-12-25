@@ -143,6 +143,24 @@ as $$
 $$;
 revoke all on function private.tender_crew_role(uuid) from public, anon;
 grant execute on function private.tender_crew_role(uuid) to authenticated;
+
+-- Whether a sheet is already there. The app saves with "insert or update", and
+-- Postgres holds such a save to the insert rules first, even when it is about
+-- to become an update. Without this the engineer, who may change a sheet but
+-- not create one, could never verify it. Security definer because a policy
+-- cannot read its own table.
+create or replace function private.tender_day_log_exists(p_log uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.tender_day_logs where id = p_log)
+$$;
+revoke all on function private.tender_day_log_exists(uuid) from public, anon;
+grant execute on function private.tender_day_log_exists(uuid) to authenticated;
+
 alter table public.work_tenders    enable row level security;
 alter table public.tender_day_logs enable row level security;
 alter table public.tender_bills    enable row level security;
@@ -179,8 +197,11 @@ drop policy if exists tender_day_logs_crew_insert on public.tender_day_logs;
 create policy tender_day_logs_crew_insert on public.tender_day_logs
   for insert to authenticated
   with check (org_id = (select private.auth_org_id())
-              and private.tender_crew_role(tender_id) = 'mestry'
-              and status in ('draft','submitted'));
+              and ((private.tender_crew_role(tender_id) = 'mestry'
+                    and status in ('draft','submitted'))
+                   -- Already there: the update policy and the flow trigger decide.
+                   or (private.tender_crew_role(tender_id) is not null
+                       and private.tender_day_log_exists(id))));
 
 drop policy if exists tender_day_logs_crew_update on public.tender_day_logs;
 create policy tender_day_logs_crew_update on public.tender_day_logs
@@ -205,14 +226,21 @@ create policy tender_bills_all on public.tender_bills
   with check (org_id = (select private.auth_org_id()) and (select private.is_org_admin()));
 
 -- A day already on an approved or paid bill is closed. The screen locks it;
--- this makes the lock true for any client.
+-- this makes the lock true for any client. Security definer because the mestry
+-- and the engineer cannot read bills: as themselves they would never find one.
 create or replace function private.tender_day_log_unlocked()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $$
 begin
+  -- Deleting a person empties their name on the sheets they signed (the
+  -- foreign keys do it, inside their own trigger). The day does not change, so
+  -- a bill must not stand in the way of removing someone.
+  if tg_op = 'UPDATE' and pg_trigger_depth() > 1 then
+    return new;
+  end if;
   if exists (
     select 1 from public.tender_bills b
      where b.status <> 'draft'
@@ -232,6 +260,9 @@ create trigger tender_day_log_unlocked
 
 -- Who may move a sheet where. Managers and the platform owner are not
 -- limited here; the mestry and the site engineer are held to their steps.
+-- Nor is the server itself: a migration, or a person being deleted, which
+-- empties their name on the sheets they signed. Signed-out visitors have no
+-- auth.uid() either; row level security turns them away.
 create or replace function private.tender_day_log_flow()
 returns trigger
 language plpgsql
@@ -241,23 +272,34 @@ as $$
 declare
   v_role text;
 begin
+  if auth.uid() is null or pg_trigger_depth() > 1 then
+    return new;
+  end if;
   if (select private.is_org_admin()) or (select private.is_superadmin()) then
     return new;
   end if;
   v_role := private.tender_crew_role(new.tender_id);
 
   if tg_op = 'INSERT' then
+    -- The insert half of an "insert or update" of a sheet that is already
+    -- there. It is judged below, as the update it is about to become.
+    if private.tender_day_log_exists(new.id) then
+      return new;
+    end if;
     if v_role = 'mestry' and new.status in ('draft','submitted')
        and new.verified_by is null and new.approved_by is null then
       return new;
     end if;
   elsif new.tender_id = old.tender_id and new.org_id = old.org_id then
     -- The mestry edits and submits his own sheet until someone has checked it.
+    -- Saving progress on one that came back leaves it marked as sent back.
+    -- Submitting it again starts the checks over, so an earlier signature may
+    -- be cleared here, but never written.
     if v_role = 'mestry'
        and old.status in ('draft','returned')
-       and new.status in ('draft','submitted')
-       and new.verified_by is not distinct from old.verified_by
-       and new.approved_by is not distinct from old.approved_by then
+       and (new.status in ('draft','submitted') or new.status = old.status)
+       and (new.verified_by is null or new.verified_by = old.verified_by)
+       and (new.approved_by is null or new.approved_by = old.approved_by) then
       return new;
     end if;
     -- The engineer checks what was submitted, and changes nothing he checks.
