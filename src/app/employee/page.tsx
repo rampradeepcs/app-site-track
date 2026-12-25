@@ -13,6 +13,7 @@ import { useMemo, useState } from "react";
 import { SiteMap, type MapMarker } from "@/components/SiteMap";
 import { SelfieCapture } from "@/components/SelfieCapture";
 import { FaceSetupCard } from "@/components/FaceSetupCard";
+import { DailyLabourCard } from "@/components/tenders/DailyLabourCard";
 import { matchAgainst, readFace } from "@/lib/face/engine";
 import { biometricVerify, type BiometricOutcome } from "@/lib/biometric";
 import { VoiceRecorder, type RecordedNote } from "@/components/VoiceRecorder";
@@ -919,6 +920,8 @@ export default function EmployeeHome() {
         </div>
         <NotificationBell role="employee" />
       </div>
+
+      <DailyLabourCard />
 
       {/* project card */}
       <div className="wf-card overflow-hidden">

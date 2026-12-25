@@ -162,6 +162,7 @@ export const DEMO_IDS = {
   employee: "demo-user-employee",
   traveller: "demo-user-traveller",
   payroll: "demo-user-payroll",
+  mestry: "demo-user-mestry",
 } as const;
 
 export const PERSONAS: Persona[] = [
@@ -234,6 +235,16 @@ export const PERSONAS: Persona[] = [
     cta: "Start shift",
     role: "employee",
     userId: DEMO_IDS.employee,
+  },
+  {
+    id: "mestry",
+    emoji: "🧱",
+    title: "Mestry",
+    name: "Madhavan",
+    subtitle: "Labour contractor · WT-01 brick work",
+    cta: "Enter today's crew",
+    role: "employee",
+    userId: DEMO_IDS.mestry,
   },
   {
     id: "traveller",

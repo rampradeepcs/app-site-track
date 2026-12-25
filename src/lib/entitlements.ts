@@ -7,6 +7,7 @@
  * overwritten by a platform default.
  */
 
+import { isClientOnlyFeature } from "./saas-types";
 import type {
   FeatureSet,
   Organization,
@@ -41,6 +42,7 @@ const NO_FEATURES: FeatureSet = {
   voiceNotes: false,
   petrolAllowance: false,
   foodAllowance: false,
+  workTenders: false,
   performance: false,
   advancedReports: false,
   dataExport: false,
@@ -97,6 +99,11 @@ export function entitlementsFor(
   // Platform flags act as a floor for capabilities the plan leaves off and
   // the client has not decided on — they never revoke a granted feature.
   for (const k of Object.keys(features) as Array<keyof FeatureSet>) {
+    // Client-only features start off whatever the plan row or flag says.
+    if (isClientOnlyFeature(k)) {
+      features[k] = false;
+      continue;
+    }
     if (globals[k] === true && sub.featureOverrides[k] === undefined) {
       features[k] = true;
     }
@@ -104,7 +111,8 @@ export function entitlementsFor(
   const overriddenFeatures: Array<keyof FeatureSet> = [];
   for (const k of Object.keys(sub.featureOverrides) as Array<keyof FeatureSet>) {
     const v = sub.featureOverrides[k];
-    if (v !== undefined && v !== plan.features[k]) overriddenFeatures.push(k);
+    const base = isClientOnlyFeature(k) ? false : plan.features[k];
+    if (v !== undefined && v !== base) overriddenFeatures.push(k);
     if (v !== undefined) features[k] = v;
   }
 

@@ -108,14 +108,21 @@ import {
   insertNoteAttachment,
   deleteNoteAttachment,
   fetchTeamWorld,
+  fetchTenderWorld,
+  upsertWorkTender,
+  upsertTenderDayLog,
+  deleteTenderDayLog,
+  upsertTenderBill,
+  deleteTenderBill,
   insertAuditEntries,
   insertNotifications,
   markNotificationsReadRemote,
 } from "./supabase/repository";
 import { persist, uid } from "./supabase/sync";
 import { leaderOnSave, nextTeamCode } from "./teams";
-import { canCaptureGroupAttendance, canSeeNote } from "./access";
+import { canCaptureGroupAttendance, canManageTenders, canSeeNote } from "./access";
 import { dueReminders } from "./notes";
+import { billFigures, billForLog, dayStatus, isLogLocked, nextBillNumber, nextTenderCode, sumDays } from "./tenders";
 import type {
   AppNotification,
   Attendance,
@@ -158,6 +165,11 @@ import type {
   ProjectNoteAttachment,
   NoteStatus,
   WorkCategory,
+  TenderBill,
+  TenderBillStatus,
+  TenderDayLog,
+  TenderStatus,
+  WorkTender,
 } from "./types";
 
 // Derived, not written by hand: the key said v3 while the shape was at v5,
@@ -599,6 +611,50 @@ interface StoreApi {
   addNoteAttachment: (noteId: string, file: Omit<ProjectNoteAttachment, "id" | "orgId" | "noteId" | "createdBy" | "createdAt">) => void;
   removeNoteAttachment: (attachmentId: string) => void;
 
+  /* mestry work tenders */
+  saveTender: (patch: Partial<WorkTender> & { projectId: string; mestryName: string }, id?: string) => WorkTender;
+  setTenderStatus: (tenderId: string, status: TenderStatus) => void;
+  /** Fails, saying why, when the day is already on an approved bill. */
+  /**
+   * The office's own entry or correction. A new sheet the office records is
+   * approved at once; `approve` also passes a mestry's submitted sheet.
+   */
+  saveDayLog: (
+    patch: Pick<TenderDayLog, "tenderId" | "date" | "labour" | "work"> & { remarks?: string },
+    id?: string,
+    opts?: { approve?: boolean },
+  ) => { ok: boolean; log?: TenderDayLog; reason?: string };
+  /** The mestry's own entry: kept as a draft, or submitted to the site engineer. */
+  saveMestryDay: (
+    patch: Pick<TenderDayLog, "tenderId" | "date" | "labour" | "work"> & { remarks?: string },
+    opts: { submit: boolean },
+    id?: string,
+  ) => { ok: boolean; log?: TenderDayLog; reason?: string };
+  /** Site engineer verifies; a manager approves; either may send it back. */
+  reviewDayLog: (
+    logId: string,
+    action: "verify" | "approve" | "return",
+    note?: string,
+  ) => { ok: boolean; reason?: string };
+  deleteDayLog: (logId: string) => { ok: boolean; reason?: string };
+  /** Create or re-figure a draft bill from the days it names. */
+  saveBill: (
+    input: {
+      tenderId: string;
+      from: string;
+      to: string;
+      dayLogIds: string[];
+      advance: number;
+      otherDeductions: number;
+      otherNote?: string;
+      /** Save and approve in one step: figures fixed, days locked. */
+      approve?: boolean;
+    },
+    id?: string,
+  ) => { ok: boolean; bill?: TenderBill; reason?: string };
+  setBillStatus: (billId: string, status: TenderBillStatus) => void;
+  deleteBill: (billId: string) => void;
+
   /**
    * Wipe this device's copy of everything and start from an empty install.
    *
@@ -844,6 +900,22 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
         .catch((err) => {
           console.error("[Workfence] Team/notes hydration failed; keeping local state.", err);
         }),
+      fetchTenderWorld()
+        .then((tw) => {
+          setState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  workTenders: tw.workTenders,
+                  tenderDayLogs: tw.tenderDayLogs,
+                  tenderBills: tw.tenderBills,
+                }
+              : prev,
+          );
+        })
+        .catch((err) => {
+          console.error("[Workfence] Tender hydration failed; keeping local state.", err);
+        }),
     ]);
   }, []);
 
@@ -903,6 +975,23 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
             groupAttendanceMembers: parsed.groupAttendanceMembers ?? [],
             projectNotes: parsed.projectNotes ?? [],
             noteAttachments: parsed.noteAttachments ?? [],
+            // Work tenders arrived after that again. A demonstration saved
+            // before them gets the demo's tenders, so the screen is not
+            // empty for a presenter who never reset.
+            ...(parsed.workTenders === undefined && demoActive()
+              ? (() => {
+                  const d = buildDemoData().workforce;
+                  return {
+                    workTenders: d.workTenders,
+                    tenderDayLogs: d.tenderDayLogs,
+                    tenderBills: d.tenderBills,
+                  };
+                })()
+              : {
+                  workTenders: parsed.workTenders ?? [],
+                  tenderDayLogs: parsed.tenderDayLogs ?? [],
+                  tenderBills: parsed.tenderBills ?? [],
+                }),
           };
         }
       }
@@ -1723,6 +1812,9 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
             groupAttendanceMembers: [],
             projectNotes: [],
             noteAttachments: [],
+            workTenders: [],
+            tenderDayLogs: [],
+            tenderBills: [],
             activeProjectId: null,
           }
         : s,
@@ -4312,6 +4404,463 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     [mutate],
   );
 
+  /* ---------------------------------------------------------- work tenders */
+
+  const saveTender = useCallback(
+    (patch: Partial<WorkTender> & { projectId: string; mestryName: string }, id?: string) => {
+      const st = stateRef.current!;
+      const now = Date.now();
+      const by = st.session?.userId ?? "system";
+      const orgId =
+        st.projects.find((p) => p.id === patch.projectId)?.orgId ??
+        st.users.find((u) => u.id === by)?.orgId ??
+        "";
+      const existing = id ? st.workTenders.find((t) => t.id === id) : undefined;
+      const tender: WorkTender = {
+        id: existing?.id ?? rid("wt"),
+        orgId: existing?.orgId ?? orgId,
+        projectId: existing?.projectId ?? patch.projectId,
+        code: (patch.code ?? existing?.code ?? nextTenderCode(st, patch.projectId)).trim(),
+        mestryName: patch.mestryName.trim(),
+        mestryPhone: (patch.mestryPhone ?? existing?.mestryPhone)?.trim() || undefined,
+        mestryAddress: (patch.mestryAddress ?? existing?.mestryAddress)?.trim() || undefined,
+        // An explicit "none" unlinks, so these read the patch whenever it names them.
+        mestryUserId: "mestryUserId" in patch ? patch.mestryUserId : existing?.mestryUserId,
+        siteEngineerId: "siteEngineerId" in patch ? patch.siteEngineerId : existing?.siteEngineerId,
+        natureOfWork: (patch.natureOfWork ?? existing?.natureOfWork ?? "").trim(),
+        rateItems: patch.rateItems ?? existing?.rateItems ?? [],
+        wageRates: patch.wageRates ?? existing?.wageRates ?? [],
+        retentionPct: patch.retentionPct ?? existing?.retentionPct ?? 5,
+        tdsPct: patch.tdsPct ?? existing?.tdsPct ?? 1,
+        dayHours: patch.dayHours ?? existing?.dayHours ?? 8,
+        startDate: (patch.startDate ?? existing?.startDate) || undefined,
+        endDate: (patch.endDate ?? existing?.endDate) || undefined,
+        status: patch.status ?? existing?.status ?? "active",
+        notes: (patch.notes ?? existing?.notes)?.trim() || undefined,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      mutate((s) => ({
+        ...s,
+        workTenders: existing
+          ? s.workTenders.map((t) => (t.id === tender.id ? tender : t))
+          : [tender, ...s.workTenders],
+        audit: [
+          auditLine(
+            s,
+            existing ? "tender.update" : "tender.create",
+            `${tender.code} · ${tender.mestryName}`,
+            `${tender.rateItems.length} rate items · ${tender.wageRates.length} NMR categories`,
+          ),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      persist(existing ? "save the tender" : "add the tender", () => upsertWorkTender(tender), {
+        queue: `tender:${tender.id}`,
+      });
+      showToast(existing ? "Tender updated" : "Tender added");
+      return tender;
+    },
+    [mutate],
+  );
+
+  const setTenderStatus = useCallback(
+    (tenderId: string, status: TenderStatus) => {
+      const before = stateRef.current?.workTenders.find((t) => t.id === tenderId);
+      if (!before) return;
+      const next = { ...before, status, updatedAt: Date.now() };
+      mutate((s) => ({
+        ...s,
+        workTenders: s.workTenders.map((t) => (t.id === tenderId ? next : t)),
+        audit: [
+          auditLine(s, `tender.${status === "closed" ? "close" : "reopen"}`, `${before.code} · ${before.mestryName}`, ""),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      persist("update the tender", () => upsertWorkTender(next), { queue: `tender:${tenderId}` });
+      showToast(status === "closed" ? "Tender closed" : "Tender reopened");
+    },
+    [mutate],
+  );
+
+  const saveDayLog = useCallback(
+    (
+      patch: Pick<TenderDayLog, "tenderId" | "date" | "labour" | "work"> & { remarks?: string },
+      id?: string,
+      opts: { approve?: boolean } = {},
+    ): { ok: boolean; log?: TenderDayLog; reason?: string } => {
+      const st = stateRef.current!;
+      const tender = st.workTenders.find((t) => t.id === patch.tenderId);
+      if (!tender) return { ok: false, reason: "That tender no longer exists." };
+      if (id && isLogLocked(st, id)) {
+        return { ok: false, reason: "This day is on an approved bill and can no longer be changed." };
+      }
+      const existing = id ? st.tenderDayLogs.find((l) => l.id === id) : undefined;
+      const now = Date.now();
+      const by = st.session?.userId ?? "system";
+      // The office's corrections keep a mestry's sheet where it is in its
+      // sign-off; a sheet the office records itself needs nobody's approval.
+      const approveNow = opts.approve || !existing;
+      const log: TenderDayLog = {
+        ...(existing ?? {}),
+        id: existing?.id ?? rid("tdl"),
+        orgId: tender.orgId,
+        tenderId: tender.id,
+        projectId: tender.projectId,
+        date: patch.date,
+        labour: patch.labour.filter((l) => l.category && l.persons > 0),
+        work: patch.work.filter((w) => w.rateItemId && w.qty > 0),
+        remarks: patch.remarks?.trim() || undefined,
+        recordedBy: existing?.recordedBy ?? by,
+        status: approveNow ? "approved" : existing?.status,
+        approvedBy: approveNow ? by : existing?.approvedBy,
+        approvedAt: approveNow ? now : existing?.approvedAt,
+        returnNote: approveNow ? undefined : existing?.returnNote,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      mutate((s) => ({
+        ...s,
+        tenderDayLogs: existing
+          ? s.tenderDayLogs.map((l) => (l.id === log.id ? log : l))
+          : [log, ...s.tenderDayLogs],
+        audit: [
+          auditLine(
+            s,
+            existing ? "tender.day.update" : "tender.day.create",
+            `${tender.code} · ${log.date}`,
+            `${log.labour.reduce((n, l) => n + l.persons, 0)} persons · ${log.work.length} work items`,
+          ),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      persist("save the day sheet", () => upsertTenderDayLog(log), { queue: `tender:${tender.id}` });
+      showToast(opts.approve && existing ? "Day approved" : existing ? "Day updated" : "Day recorded");
+      return { ok: true, log };
+    },
+    [mutate],
+  );
+
+  const saveMestryDay = useCallback(
+    (
+      patch: Pick<TenderDayLog, "tenderId" | "date" | "labour" | "work"> & { remarks?: string },
+      opts: { submit: boolean },
+      id?: string,
+    ): { ok: boolean; log?: TenderDayLog; reason?: string } => {
+      const st = stateRef.current!;
+      const me = st.session?.userId;
+      const tender = st.workTenders.find((t) => t.id === patch.tenderId);
+      if (!tender) return { ok: false, reason: "That tender no longer exists." };
+      if (!me || tender.mestryUserId !== me) {
+        return { ok: false, reason: "Only this tender's mestry can fill in its day sheet." };
+      }
+      if (tender.status !== "active") return { ok: false, reason: "This tender is closed." };
+      const existing = id ? st.tenderDayLogs.find((l) => l.id === id) : undefined;
+      if (existing && !["draft", "returned"].includes(dayStatus(existing))) {
+        return { ok: false, reason: "This sheet has been submitted. Ask the site engineer to send it back to change it." };
+      }
+      const clash = st.tenderDayLogs.find(
+        (l) => l.tenderId === tender.id && l.date === patch.date && l.id !== existing?.id,
+      );
+      if (clash) return { ok: false, reason: "There is already a sheet for that date." };
+      const now = Date.now();
+      const log: TenderDayLog = {
+        ...(existing ?? {}),
+        id: existing?.id ?? rid("tdl"),
+        orgId: tender.orgId,
+        tenderId: tender.id,
+        projectId: tender.projectId,
+        date: patch.date,
+        labour: patch.labour.filter((l) => l.category && l.persons > 0),
+        work: patch.work.filter((w) => w.rateItemId && w.qty > 0),
+        remarks: patch.remarks?.trim() || undefined,
+        recordedBy: existing?.recordedBy ?? me,
+        status: opts.submit ? "submitted" : existing?.status === "returned" ? "returned" : "draft",
+        submittedBy: opts.submit ? me : existing?.submittedBy,
+        submittedAt: opts.submit ? now : existing?.submittedAt,
+        // A resubmission starts the checks again.
+        verifiedBy: undefined,
+        verifiedAt: undefined,
+        approvedBy: undefined,
+        approvedAt: undefined,
+        returnNote: opts.submit ? undefined : existing?.returnNote,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      const persons = log.labour.reduce((n, l) => n + l.persons, 0);
+      const engineer = tender.siteEngineerId;
+      mutate((s) => ({
+        ...s,
+        tenderDayLogs: existing
+          ? s.tenderDayLogs.map((l) => (l.id === log.id ? log : l))
+          : [log, ...s.tenderDayLogs],
+        audit: [
+          auditLine(
+            s,
+            opts.submit ? "tender.day.submit" : "tender.day.draft",
+            `${tender.code} · ${log.date}`,
+            `${persons} persons · ${log.work.length} work items`,
+          ),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      const engineerUser = engineer ? st.users.find((u) => u.id === engineer) : undefined;
+      if (opts.submit && engineerUser) {
+        const office = engineerUser.role !== "employee";
+        pushNotification({
+          audience: engineerUser.role,
+          userId: engineerUser.id,
+          kind: "work-update",
+          title: `${tender.mestryName}'s day sheet to verify`,
+          body: `${log.date} · ${persons} persons · ${tender.code}`,
+          severity: "info",
+          link: office
+            ? `/manager/tender/day?tender=${tender.id}&id=${log.id}`
+            : `/employee/labour/review?id=${log.id}`,
+        });
+      }
+      persist(opts.submit ? "submit the day sheet" : "save the draft", () => upsertTenderDayLog(log), {
+        queue: `tender:${tender.id}`,
+      });
+      showToast(opts.submit ? "Sent to the site engineer" : "Draft saved");
+      return { ok: true, log };
+    },
+    [mutate, pushNotification],
+  );
+
+  const reviewDayLog = useCallback(
+    (logId: string, action: "verify" | "approve" | "return", note?: string): { ok: boolean; reason?: string } => {
+      const st = stateRef.current!;
+      const me = st.session?.userId;
+      const log = st.tenderDayLogs.find((l) => l.id === logId);
+      const tender = log ? st.workTenders.find((t) => t.id === log.tenderId) : undefined;
+      if (!log || !tender || !me) return { ok: false, reason: "That day sheet no longer exists." };
+      const status = dayStatus(log);
+      const manager = canManageTenders(st, me);
+      const engineer = tender.siteEngineerId === me;
+      if (isLogLocked(st, logId)) return { ok: false, reason: "This day is on an approved bill." };
+      if (action === "verify" && !(engineer && status === "submitted")) {
+        return { ok: false, reason: "Only the site engineer can verify a submitted sheet." };
+      }
+      if (action === "approve" && !(manager && (status === "submitted" || status === "verified"))) {
+        return { ok: false, reason: "Only a manager can approve, once the sheet is submitted." };
+      }
+      if (action === "return") {
+        const can =
+          (engineer && status === "submitted") ||
+          (manager && ["submitted", "verified", "approved"].includes(status) && !billForLog(st, logId));
+        if (!can) return { ok: false, reason: "This sheet can't be sent back now." };
+        if (!note?.trim()) return { ok: false, reason: "Say what needs changing." };
+        if (!log.submittedBy) {
+          return { ok: false, reason: "The office recorded this sheet — correct it here instead." };
+        }
+      }
+      const now = Date.now();
+      const next: TenderDayLog = {
+        ...log,
+        status: action === "verify" ? "verified" : action === "approve" ? "approved" : "returned",
+        verifiedBy: action === "verify" ? me : log.verifiedBy,
+        verifiedAt: action === "verify" ? now : log.verifiedAt,
+        approvedBy: action === "approve" ? me : action === "return" ? undefined : log.approvedBy,
+        approvedAt: action === "approve" ? now : action === "return" ? undefined : log.approvedAt,
+        returnedBy: action === "return" ? me : log.returnedBy,
+        returnedAt: action === "return" ? now : log.returnedAt,
+        returnNote: action === "return" ? note!.trim() : log.returnNote,
+        updatedAt: now,
+      };
+      const tell = action === "return" ? log.submittedBy : action === "verify" ? undefined : log.submittedBy;
+      mutate((s) => ({
+        ...s,
+        tenderDayLogs: s.tenderDayLogs.map((l) => (l.id === logId ? next : l)),
+        audit: [
+          auditLine(s, `tender.day.${action}`, `${tender.code} · ${log.date}`, note?.trim() ?? ""),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      if (tell) {
+        pushNotification({
+          audience: "employee",
+          userId: tell,
+          kind: "work-update",
+          title: action === "return" ? `Day sheet ${log.date} sent back` : `Day sheet ${log.date} approved`,
+          body: action === "return" ? note!.trim() : `${tender.code} · ready for the bill`,
+          severity: action === "return" ? "warning" : "success",
+          link: `/employee/labour/day?tender=${tender.id}&id=${log.id}`,
+        });
+      }
+      persist("update the day sheet", () => upsertTenderDayLog(next), { queue: `tender:${tender.id}` });
+      showToast(action === "verify" ? "Verified — sent for approval" : action === "approve" ? "Day approved" : "Sent back to the mestry");
+      return { ok: true };
+    },
+    [mutate, pushNotification],
+  );
+
+  const deleteDayLog = useCallback(
+    (logId: string): { ok: boolean; reason?: string } => {
+      const st = stateRef.current!;
+      const log = st.tenderDayLogs.find((l) => l.id === logId);
+      if (!log) return { ok: true };
+      if (isLogLocked(st, logId)) {
+        return { ok: false, reason: "This day is on an approved bill and can no longer be deleted." };
+      }
+      const me = st.session?.userId;
+      const tender = st.workTenders.find((t) => t.id === log.tenderId);
+      const mestryOwn =
+        !!me && tender?.mestryUserId === me && ["draft", "returned"].includes(dayStatus(log));
+      if (!canManageTenders(st, me) && !mestryOwn) {
+        return { ok: false, reason: "You can't delete this day sheet." };
+      }
+      // Off any draft bill that carried it, so the draft does not name a day that is gone.
+      const drafts = st.tenderBills.filter((b) => b.dayLogIds.includes(logId));
+      mutate((s) => ({
+        ...s,
+        tenderDayLogs: s.tenderDayLogs.filter((l) => l.id !== logId),
+        tenderBills: s.tenderBills.map((b) =>
+          b.dayLogIds.includes(logId)
+            ? { ...b, dayLogIds: b.dayLogIds.filter((x) => x !== logId), updatedAt: Date.now() }
+            : b,
+        ),
+        audit: [auditLine(s, "tender.day.delete", log.date, ""), ...s.audit].slice(0, 200),
+      }));
+      for (const b of drafts) {
+        const next = { ...b, dayLogIds: b.dayLogIds.filter((x) => x !== logId), updatedAt: Date.now() };
+        persist("update the draft bill", () => upsertTenderBill(next), { queue: `tender:${log.tenderId}` });
+      }
+      persist("delete the day sheet", () => deleteTenderDayLog(logId), { queue: `tender:${log.tenderId}` });
+      showToast("Day deleted");
+      return { ok: true };
+    },
+    [mutate],
+  );
+
+  const saveBill = useCallback(
+    (
+      input: {
+        tenderId: string;
+        from: string;
+        to: string;
+        dayLogIds: string[];
+        advance: number;
+        otherDeductions: number;
+        otherNote?: string;
+        approve?: boolean;
+      },
+      id?: string,
+    ): { ok: boolean; bill?: TenderBill; reason?: string } => {
+      const st = stateRef.current!;
+      const tender = st.workTenders.find((t) => t.id === input.tenderId);
+      if (!tender) return { ok: false, reason: "That tender no longer exists." };
+      const existing = id ? st.tenderBills.find((b) => b.id === id) : undefined;
+      if (existing && existing.status !== "draft") {
+        return { ok: false, reason: "An approved bill cannot be changed." };
+      }
+      const taken = new Set(
+        st.tenderBills.filter((b) => b.id !== existing?.id).flatMap((b) => b.dayLogIds),
+      );
+      const logs = st.tenderDayLogs.filter(
+        (l) => input.dayLogIds.includes(l.id) && l.tenderId === tender.id && !taken.has(l.id),
+      );
+      if (!logs.length) return { ok: false, reason: "Pick at least one day that is not on another bill." };
+      const fig = billFigures(tender, sumDays(tender, logs), input);
+      if (input.approve && fig.payable < 0) {
+        return { ok: false, reason: "Deductions are more than the bill. Reduce the advance or other deductions." };
+      }
+      const now = Date.now();
+      const by = st.session?.userId ?? "system";
+      const bill: TenderBill = {
+        id: existing?.id ?? rid("tbl"),
+        orgId: tender.orgId,
+        tenderId: tender.id,
+        projectId: tender.projectId,
+        number: existing?.number ?? nextBillNumber(st, tender.id),
+        from: input.from,
+        to: input.to,
+        dayLogIds: logs.map((l) => l.id),
+        outturn: fig.outturn,
+        nmr: fig.nmr,
+        retentionPct: tender.retentionPct,
+        retention: fig.retention,
+        advance: fig.advance,
+        otherDeductions: fig.otherDeductions,
+        otherNote: input.otherNote?.trim() || undefined,
+        tdsPct: tender.tdsPct,
+        tds: fig.tds,
+        payable: fig.payable,
+        status: input.approve ? "approved" : "draft",
+        approvedBy: input.approve ? by : undefined,
+        approvedAt: input.approve ? now : undefined,
+        createdBy: existing?.createdBy ?? by,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+      mutate((s) => ({
+        ...s,
+        tenderBills: existing
+          ? s.tenderBills.map((b) => (b.id === bill.id ? bill : b))
+          : [bill, ...s.tenderBills],
+        audit: [
+          auditLine(
+            s,
+            input.approve ? "tender.bill.approved" : existing ? "tender.bill.update" : "tender.bill.create",
+            `${tender.code} · bill ${bill.number}`,
+            `${bill.from} to ${bill.to} · payable ${bill.payable}`,
+          ),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      persist("save the bill", () => upsertTenderBill(bill), { queue: `tender:${tender.id}` });
+      showToast(input.approve ? "Bill approved" : existing ? "Bill updated" : "Bill drafted");
+      return { ok: true, bill };
+    },
+    [mutate],
+  );
+
+  const setBillStatus = useCallback(
+    (billId: string, status: TenderBillStatus) => {
+      const st = stateRef.current!;
+      const before = st.tenderBills.find((b) => b.id === billId);
+      if (!before) return;
+      const now = Date.now();
+      const by = st.session?.userId ?? "system";
+      const next: TenderBill = {
+        ...before,
+        status,
+        approvedBy: status === "draft" ? undefined : (before.approvedBy ?? by),
+        approvedAt: status === "draft" ? undefined : (before.approvedAt ?? now),
+        paidAt: status === "paid" ? (before.paidAt ?? now) : undefined,
+        updatedAt: now,
+      };
+      mutate((s) => ({
+        ...s,
+        tenderBills: s.tenderBills.map((b) => (b.id === billId ? next : b)),
+        audit: [
+          auditLine(s, `tender.bill.${status}`, `bill ${before.number}`, `payable ${before.payable}`),
+          ...s.audit,
+        ].slice(0, 200),
+      }));
+      persist("update the bill", () => upsertTenderBill(next), { queue: `tender:${before.tenderId}` });
+      showToast(
+        status === "paid" ? "Marked paid" : status === "approved" ? "Bill approved" : "Back to draft",
+      );
+    },
+    [mutate],
+  );
+
+  const deleteBill = useCallback(
+    (billId: string) => {
+      const before = stateRef.current?.tenderBills.find((b) => b.id === billId);
+      if (!before || before.status !== "draft") return;
+      mutate((s) => ({
+        ...s,
+        tenderBills: s.tenderBills.filter((b) => b.id !== billId),
+        audit: [auditLine(s, "tender.bill.delete", `bill ${before.number}`, ""), ...s.audit].slice(0, 200),
+      }));
+      persist("delete the bill", () => deleteTenderBill(billId), { queue: `tender:${before.tenderId}` });
+      showToast("Draft deleted");
+    },
+    [mutate],
+  );
+
   /**
    * Store an enrolled face.
    *
@@ -4992,6 +5541,15 @@ export function WorkforceProvider({ children }: { children: React.ReactNode }) {
     deleteNote,
     addNoteAttachment,
     removeNoteAttachment,
+    saveTender,
+    setTenderStatus,
+    saveDayLog,
+    saveMestryDay,
+    reviewDayLog,
+    deleteDayLog,
+    saveBill,
+    setBillStatus,
+    deleteBill,
     isDemo: demoActive(),
     enterDemo,
     switchPersona,

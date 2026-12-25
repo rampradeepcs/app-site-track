@@ -15,7 +15,7 @@ import { provisionClientRemote } from "@/lib/supabase/repository";
 import { describeError } from "@/lib/errors";
 import { isValidSlug, slugify, tenantUrl } from "@/lib/tenant";
 import type { FeatureSet, PlanLimits } from "@/lib/saas-types";
-import { FEATURE_LABELS } from "@/lib/saas-types";
+import { FEATURE_LABELS, isClientOnlyFeature } from "@/lib/saas-types";
 import { BottomSheet, Field, FormError, Segmented, Toggle } from "@/components/ui";
 import { DISCARD_CLIENT } from "@/lib/confirm";
 import { moneyCompact } from "@/lib/saas-metrics";
@@ -477,14 +477,15 @@ export function OnboardWizard({
               </p>
               <div className="flex flex-col divide-y divide-[var(--wf-line)]">
                 {(Object.keys(FEATURE_LABELS) as Array<keyof FeatureSet>).map((k) => {
-                  const planHas = plan?.features[k] ?? false;
+                  const clientOnly = isClientOnlyFeature(k);
+                  const planHas = clientOnly ? false : (plan?.features[k] ?? false);
                   const effective = features[k] ?? planHas;
                   return (
                     <div key={k} className="flex items-center justify-between gap-3 py-2">
                       <span className="min-w-0">
                         <span className="block truncate text-[0.82rem] font-semibold">{FEATURE_LABELS[k]}</span>
                         <span className="block text-[0.64rem] text-[var(--wf-faint)]">
-                          {plan?.name}: {planHas ? "included" : "not included"}
+                          {clientOnly ? "Not in any plan · this client only" : `${plan?.name}: ${planHas ? "included" : "not included"}`}
                           {features[k] !== undefined && features[k] !== planHas ? " · overridden" : ""}
                         </span>
                       </span>

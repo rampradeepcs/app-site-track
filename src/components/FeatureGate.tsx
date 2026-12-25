@@ -117,7 +117,9 @@ export function useFeature(key: keyof FeatureSet): boolean {
   // A super admin inspecting a tenant is never blocked by that tenant's plan.
   const { currentUser } = useWorkforce();
   if (currentUser?.role === "superadmin") return true;
-  return ent.features[key];
+  // `=== true`, not the bare value: a plan stored before a feature existed
+  // has no key for it at all, and "never decided" must read as off.
+  return ent.features[key] === true;
 }
 
 /** Wraps a gated feature; renders the upsell when the plan excludes it. */

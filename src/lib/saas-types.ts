@@ -24,6 +24,8 @@ export interface FeatureSet {
   voiceNotes: boolean;
   petrolAllowance: boolean;
   foodAllowance: boolean;
+  /** Mestry work tenders: rate cards, daily labour & out-turn, bills. */
+  workTenders: boolean;
   performance: boolean;
   advancedReports: boolean;
   dataExport: boolean;
@@ -47,6 +49,7 @@ export const FEATURE_LABELS: Record<keyof FeatureSet, string> = {
   voiceNotes: "Checkout voice notes",
   petrolAllowance: "Petrol / travel allowance",
   foodAllowance: "Food allowance",
+  workTenders: "Work tenders (mestry billing)",
   performance: "Performance analytics",
   advancedReports: "Advanced reports",
   dataExport: "Export (CSV / PDF)",
@@ -55,6 +58,23 @@ export const FEATURE_LABELS: Record<keyof FeatureSet, string> = {
   customDomain: "Custom domain",
   prioritySupport: "Priority support",
 };
+
+/**
+ * Features no plan or global flag can grant. They are off for every client
+ * until the Super Admin switches them on for that one client, so they are
+ * left out of the plan editor and the global flags and only appear where a
+ * single client is being configured.
+ */
+export const CLIENT_ONLY_FEATURES: ReadonlyArray<keyof FeatureSet> = ["workTenders"];
+
+export function isClientOnlyFeature(k: keyof FeatureSet): boolean {
+  return CLIENT_ONLY_FEATURES.includes(k);
+}
+
+/** Features a plan or a global flag may grant. */
+export const PLAN_FEATURE_KEYS = (Object.keys(FEATURE_LABELS) as Array<keyof FeatureSet>).filter(
+  (k) => !isClientOnlyFeature(k),
+);
 
 /** Numeric ceilings. `null` means unlimited. */
 export interface PlanLimits {

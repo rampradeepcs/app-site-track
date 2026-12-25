@@ -23,6 +23,7 @@ import {
   IClipboard,
   IClock,
   IFile,
+  IHardHat,
   ILayers,
   IMapPin,
   INav,
@@ -73,6 +74,14 @@ const ITEMS: Item[] = [
     label: "Live map",
     sub: "Everyone on shift, right now",
     feature: "liveTracking",
+    roles: ["admin", "manager", "superadmin"],
+  },
+  {
+    href: "/manager/tenders",
+    icon: <IHardHat size={18} />,
+    label: "Work tenders",
+    sub: "Mestry rates, daily labour & out-turn, bills",
+    feature: "workTenders",
     roles: ["admin", "manager", "superadmin"],
   },
   /* Two destinations, not one stop on the way to them. This pointed at

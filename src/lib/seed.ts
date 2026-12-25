@@ -80,6 +80,9 @@ export function buildSeedState(): WorkforceState {
     groupAttendanceMembers: [],
     projectNotes: [],
     noteAttachments: [],
+    workTenders: [],
+    tenderDayLogs: [],
+    tenderBills: [],
     permissions: {
       location: "prompt",
       camera: "prompt",

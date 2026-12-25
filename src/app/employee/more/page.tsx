@@ -21,12 +21,14 @@ import { useNotificationPrefs, wants } from "@/lib/notification-prefs";
 import { useFeature } from "@/components/FeatureGate";
 import { teamsOf } from "@/lib/teams";
 import { readableNotes } from "@/lib/notes";
+import { sheetsToVerify, tendersForEngineer, tendersForMestry } from "@/lib/tenders";
 import {
   IBell,
   IChevronR,
   IClipboard,
   IUsers,
   IClock,
+  IHardHat,
   INav,
   ISettings,
   IShield,
@@ -36,6 +38,7 @@ import {
 export default function EmployeeMore() {
   const { state, currentUser } = useWorkforce();
   const petrolOn = useFeature("petrolAllowance");
+  const tendersOn = useFeature("workTenders");
 
   const prefs = useNotificationPrefs();
   const unread = useMemo(
@@ -68,6 +71,24 @@ export default function EmployeeMore() {
   }, [state, currentUser]);
 
   if (!currentUser) return null;
+  const mestryOf = tendersForMestry(state, currentUser.id);
+  const toVerify = sheetsToVerify(state, currentUser.id).length;
+  const labourRow =
+    tendersOn && (mestryOf.length || tendersForEngineer(state, currentUser.id).length)
+      ? [
+          {
+            href: "/employee/labour",
+            icon: <IHardHat size={18} />,
+            label: "Daily labour",
+            sub: mestryOf.length
+              ? "Your crew, work done and sign-off"
+              : toVerify
+                ? `${toVerify} sheet${toVerify > 1 ? "s" : ""} to verify`
+                : "Mestry sheets you check",
+            badge: toVerify || undefined,
+          },
+        ]
+      : [];
 
   const items: Array<{
     href: string;
@@ -82,6 +103,7 @@ export default function EmployeeMore() {
       label: "Profile",
       sub: `${currentUser.designation} · ${currentUser.employeeCode}`,
     },
+    ...labourRow,
     {
       href: "/employee/team",
       icon: <IUsers size={18} />,

@@ -77,3 +77,19 @@ export const DISCARD_NOTE =
 export const DISCARD_TEAM =
   "Discard this team?\n\n" +
   "What has been filled in goes, and no team is created.";
+
+export const DISCARD_TENDER =
+  "Discard this tender?\n\n" +
+  "What has been filled in goes, and no work is let to the mestry.";
+
+export const DISCARD_DAY =
+  "Discard this day sheet?\n\n" +
+  "The heads and quantities filled in go, and the day is not recorded.";
+
+export const DELETE_DAY =
+  "Delete this day sheet?\n\n" +
+  "Its labour and out-turn come off the tender, and there is no undo.";
+
+export const DELETE_BILL =
+  "Delete this draft bill?\n\n" +
+  "Its days go back to unbilled, ready for another bill.";

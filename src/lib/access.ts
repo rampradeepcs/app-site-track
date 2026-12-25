@@ -168,3 +168,13 @@ export function visibleTeams(
   );
   return all.filter((t) => mine.has(t.id) || t.siteEngineerId === u.id);
 }
+
+/**
+ * Let work to a mestry, keep its day sheets and pass its bills.
+ *
+ * Commercial: rates and payments are the company's, so it is the managers'
+ * and admins' — the same seats the database policy admits.
+ */
+export function canManageTenders(s: WorkforceState, userId?: string | null): boolean {
+  return isManagement(userById(s, userId));
+}

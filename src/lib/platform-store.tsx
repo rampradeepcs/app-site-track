@@ -555,6 +555,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
             voiceNotes: true,
             petrolAllowance: false,
             foodAllowance: false,
+            workTenders: false,
             performance: false,
             advancedReports: false,
             dataExport: false,

@@ -42,6 +42,9 @@ import type { ProvisionResult, SignupPayload } from "./types";
 import { activeCompanyId } from "../company";
 import { thisDeviceEndpoint } from "../device-notifications";
 import type {
+  TenderBill,
+  TenderDayLog,
+  WorkTender,
   LabourTeam,
   LabourTeamMember,
   GroupAttendanceRecord,
@@ -2007,6 +2010,203 @@ export async function fetchTeamWorld(): Promise<{
       size: (r.size as number) ?? 0,
       createdBy: r.created_by as string,
       createdAt: ms(r.created_at as string) ?? Date.now(),
+    })),
+  };
+}
+
+/* ------------------------------------------------------------ work tenders */
+
+export async function upsertWorkTender(t: WorkTender) {
+  const sb = requireSupabase();
+  const { error } = await sb.from("work_tenders").upsert({
+    id: t.id,
+    org_id: t.orgId,
+    project_id: t.projectId,
+    code: t.code,
+    mestry_name: t.mestryName,
+    mestry_phone: t.mestryPhone ?? null,
+    mestry_address: t.mestryAddress ?? null,
+    mestry_user_id: t.mestryUserId ?? null,
+    site_engineer_id: t.siteEngineerId ?? null,
+    nature_of_work: t.natureOfWork,
+    rate_items: t.rateItems,
+    wage_rates: t.wageRates,
+    retention_pct: t.retentionPct,
+    tds_pct: t.tdsPct,
+    day_hours: t.dayHours,
+    start_date: t.startDate || null,
+    end_date: t.endDate || null,
+    status: t.status,
+    notes: t.notes ?? null,
+    updated_at: new Date(t.updatedAt).toISOString(),
+  } as never);
+  if (error) throw error;
+}
+
+const isoOrNull = (ms?: number) => (ms ? new Date(ms).toISOString() : null);
+
+export async function upsertTenderDayLog(l: TenderDayLog) {
+  const sb = requireSupabase();
+  const { error } = await sb.from("tender_day_logs").upsert({
+    id: l.id,
+    org_id: l.orgId,
+    tender_id: l.tenderId,
+    project_id: l.projectId,
+    log_date: l.date,
+    labour: l.labour,
+    work: l.work,
+    remarks: l.remarks ?? null,
+    recorded_by: l.recordedBy,
+    status: l.status ?? "approved",
+    submitted_by: l.submittedBy ?? null,
+    submitted_at: isoOrNull(l.submittedAt),
+    verified_by: l.verifiedBy ?? null,
+    verified_at: isoOrNull(l.verifiedAt),
+    approved_by: l.approvedBy ?? null,
+    approved_at: isoOrNull(l.approvedAt),
+    returned_by: l.returnedBy ?? null,
+    returned_at: isoOrNull(l.returnedAt),
+    return_note: l.returnNote ?? null,
+    updated_at: new Date(l.updatedAt).toISOString(),
+  } as never);
+  if (error) throw error;
+}
+
+export async function deleteTenderDayLog(id: string) {
+  const sb = requireSupabase();
+  const { error } = await sb.from("tender_day_logs").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function upsertTenderBill(b: TenderBill) {
+  const sb = requireSupabase();
+  const { error } = await sb.from("tender_bills").upsert({
+    id: b.id,
+    org_id: b.orgId,
+    tender_id: b.tenderId,
+    project_id: b.projectId,
+    number: b.number,
+    period_from: b.from,
+    period_to: b.to,
+    day_log_ids: b.dayLogIds,
+    outturn: b.outturn,
+    nmr: b.nmr,
+    retention_pct: b.retentionPct,
+    retention: b.retention,
+    advance: b.advance,
+    other_deductions: b.otherDeductions,
+    other_note: b.otherNote ?? null,
+    tds_pct: b.tdsPct,
+    tds: b.tds,
+    payable: b.payable,
+    status: b.status,
+    approved_by: b.approvedBy ?? null,
+    approved_at: b.approvedAt ? new Date(b.approvedAt).toISOString() : null,
+    paid_at: b.paidAt ? new Date(b.paidAt).toISOString() : null,
+    created_by: b.createdBy,
+    updated_at: new Date(b.updatedAt).toISOString(),
+  } as never);
+  if (error) throw error;
+}
+
+export async function deleteTenderBill(id: string) {
+  const sb = requireSupabase();
+  const { error } = await sb.from("tender_bills").delete().eq("id", id);
+  if (error) throw error;
+}
+
+/** Every tender, day sheet and bill the signed-in manager may read. */
+export async function fetchTenderWorld(): Promise<{
+  workTenders: WorkTender[];
+  tenderDayLogs: TenderDayLog[];
+  tenderBills: TenderBill[];
+}> {
+  const sb = requireSupabase();
+  const [tenders, logs, bills] = await Promise.all([
+    sb.from("work_tenders").select("*"),
+    sb.from("tender_day_logs").select("*"),
+    sb.from("tender_bills").select("*"),
+  ]);
+  for (const r of [tenders, logs, bills]) {
+    if (r.error) throw r.error;
+  }
+  const ms = (v: unknown) => (typeof v === "string" && v ? new Date(v).getTime() : undefined);
+  const num = (v: unknown) => (v == null ? 0 : Number(v));
+  const opt = (v: unknown) => (v == null || v === "" ? undefined : (v as string));
+
+  return {
+    workTenders: (tenders.data ?? []).map((r: Record<string, unknown>) => ({
+      id: r.id as string,
+      orgId: r.org_id as string,
+      projectId: r.project_id as string,
+      code: r.code as string,
+      mestryName: r.mestry_name as string,
+      mestryPhone: opt(r.mestry_phone),
+      mestryAddress: opt(r.mestry_address),
+      mestryUserId: opt(r.mestry_user_id),
+      siteEngineerId: opt(r.site_engineer_id),
+      natureOfWork: (r.nature_of_work as string) ?? "",
+      rateItems: (r.rate_items as WorkTender["rateItems"]) ?? [],
+      wageRates: (r.wage_rates as WorkTender["wageRates"]) ?? [],
+      retentionPct: num(r.retention_pct),
+      tdsPct: num(r.tds_pct),
+      dayHours: num(r.day_hours) || 8,
+      startDate: opt(r.start_date),
+      endDate: opt(r.end_date),
+      status: r.status as WorkTender["status"],
+      notes: opt(r.notes),
+      createdAt: ms(r.created_at) ?? Date.now(),
+      updatedAt: ms(r.updated_at) ?? Date.now(),
+    })),
+    tenderDayLogs: (logs.data ?? []).map((r: Record<string, unknown>) => ({
+      id: r.id as string,
+      orgId: r.org_id as string,
+      tenderId: r.tender_id as string,
+      projectId: r.project_id as string,
+      date: r.log_date as string,
+      labour: (r.labour as TenderDayLog["labour"]) ?? [],
+      work: (r.work as TenderDayLog["work"]) ?? [],
+      remarks: opt(r.remarks),
+      recordedBy: r.recorded_by as string,
+      status: (r.status as TenderDayLog["status"]) ?? "approved",
+      submittedBy: opt(r.submitted_by),
+      submittedAt: ms(r.submitted_at),
+      verifiedBy: opt(r.verified_by),
+      verifiedAt: ms(r.verified_at),
+      approvedBy: opt(r.approved_by),
+      approvedAt: ms(r.approved_at),
+      returnedBy: opt(r.returned_by),
+      returnedAt: ms(r.returned_at),
+      returnNote: opt(r.return_note),
+      createdAt: ms(r.created_at) ?? Date.now(),
+      updatedAt: ms(r.updated_at) ?? Date.now(),
+    })),
+    tenderBills: (bills.data ?? []).map((r: Record<string, unknown>) => ({
+      id: r.id as string,
+      orgId: r.org_id as string,
+      tenderId: r.tender_id as string,
+      projectId: r.project_id as string,
+      number: num(r.number),
+      from: r.period_from as string,
+      to: r.period_to as string,
+      dayLogIds: (r.day_log_ids as string[]) ?? [],
+      outturn: num(r.outturn),
+      nmr: num(r.nmr),
+      retentionPct: num(r.retention_pct),
+      retention: num(r.retention),
+      advance: num(r.advance),
+      otherDeductions: num(r.other_deductions),
+      otherNote: opt(r.other_note),
+      tdsPct: num(r.tds_pct),
+      tds: num(r.tds),
+      payable: num(r.payable),
+      status: r.status as TenderBill["status"],
+      approvedBy: opt(r.approved_by),
+      approvedAt: ms(r.approved_at),
+      paidAt: ms(r.paid_at),
+      createdBy: r.created_by as string,
+      createdAt: ms(r.created_at) ?? Date.now(),
+      updatedAt: ms(r.updated_at) ?? Date.now(),
     })),
   };
 }

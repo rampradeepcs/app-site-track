@@ -14,7 +14,7 @@ import { fmtDateLong } from "@/lib/format";
 import { usePlatform } from "@/lib/platform-store";
 import { moneyCompact } from "@/lib/saas-metrics";
 import type { FeatureSet, PlanLimits, SubscriptionStatus } from "@/lib/saas-types";
-import { FEATURE_LABELS } from "@/lib/saas-types";
+import { FEATURE_LABELS, isClientOnlyFeature } from "@/lib/saas-types";
 import { IArrowR, IRefresh } from "@/components/WfIcons";
 
 /* Date inputs speak ISO days; the store speaks milliseconds. Midnight local,
@@ -312,7 +312,8 @@ export function SubscriptionPanel({ orgId }: { orgId: string }) {
         <SectionTitle>Feature entitlements</SectionTitle>
         <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
           {(Object.keys(FEATURE_LABELS) as Array<keyof FeatureSet>).map((k) => {
-            const base = plan.features[k];
+            const clientOnly = isClientOnlyFeature(k);
+            const base = clientOnly ? false : plan.features[k];
             const effective = ent.features[k];
             const isOverridden = sub.featureOverrides[k] !== undefined && sub.featureOverrides[k] !== base;
             return (
@@ -327,7 +328,9 @@ export function SubscriptionPanel({ orgId }: { orgId: string }) {
                     )}
                   </span>
                   <span className="block text-[0.66rem] text-[var(--wf-faint)]">
-                    {plan.name}: {base ? "included" : "not included"}
+                    {clientOnly
+                      ? "Not in any plan · this client only"
+                      : `${plan.name}: ${base ? "included" : "not included"}`}
                   </span>
                 </span>
                 <div className="flex shrink-0 items-center gap-1.5">

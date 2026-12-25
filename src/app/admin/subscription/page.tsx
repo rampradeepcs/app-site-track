@@ -22,7 +22,7 @@ import { Chip, Field } from "@/components/ui";
 import { useEntitlements, useViewingOrgId } from "@/components/FeatureGate";
 import { usePlatform } from "@/lib/platform-store";
 import { useWorkforce } from "@/lib/store";
-import { FEATURE_LABELS, type FeatureSet } from "@/lib/saas-types";
+import { FEATURE_LABELS, isClientOnlyFeature, type FeatureSet } from "@/lib/saas-types";
 import { IAlert, IArrowR, ICheck, ILock } from "@/components/WfIcons";
 import { fmtDateLong } from "@/lib/format";
 import { fmtINR } from "@/lib/payroll";
@@ -116,8 +116,10 @@ export default function SubscriptionPage() {
   const included = (Object.keys(ent.features) as Array<keyof FeatureSet>).filter(
     (k) => ent.features[k],
   );
+  // A client-only feature isn't something the plan lacks, so it isn't listed
+  // as missing; it shows under "included" once the Super Admin switches it on.
   const excluded = (Object.keys(ent.features) as Array<keyof FeatureSet>).filter(
-    (k) => !ent.features[k],
+    (k) => !ent.features[k] && !isClientOnlyFeature(k),
   );
 
   if (currentUser?.role !== "admin" && currentUser?.role !== "superadmin") {

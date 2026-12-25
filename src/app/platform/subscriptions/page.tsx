@@ -8,7 +8,7 @@ import { BottomSheet, Field, FormError, Toggle } from "@/components/ui";
 import { usePlatform } from "@/lib/platform-store";
 import { moneyCompact } from "@/lib/saas-metrics";
 import type { FeatureSet, Plan, PlanLimits, SupportLevel } from "@/lib/saas-types";
-import { FEATURE_LABELS } from "@/lib/saas-types";
+import { FEATURE_LABELS, PLAN_FEATURE_KEYS } from "@/lib/saas-types";
 import { IPlus } from "@/components/WfIcons";
 
 export default function SubscriptionsPage() {
@@ -68,7 +68,7 @@ export default function SubscriptionsPage() {
             </dl>
 
             <ul className="mt-2.5 flex flex-1 flex-col gap-1 text-[0.74rem]">
-              {(Object.keys(FEATURE_LABELS) as Array<keyof FeatureSet>)
+              {PLAN_FEATURE_KEYS
                 .filter((k) => p.features[k])
                 .map((k) => (
                   <li key={k} className="flex items-center gap-1.5 text-[var(--wf-muted)]">
@@ -150,6 +150,7 @@ function PlanEditor({
       voiceNotes: true,
       petrolAllowance: false,
       foodAllowance: false,
+      workTenders: false,
       performance: false,
       advancedReports: false,
       dataExport: false,
@@ -236,7 +237,7 @@ function PlanEditor({
             Feature access
           </p>
           <div className="flex flex-col divide-y divide-[var(--wf-line)]">
-            {(Object.keys(FEATURE_LABELS) as Array<keyof FeatureSet>).map((k) => (
+            {PLAN_FEATURE_KEYS.map((k) => (
               <div key={k} className="flex items-center justify-between gap-3 py-2">
                 <span className="text-[0.84rem] font-semibold">{FEATURE_LABELS[k]}</span>
                 <Toggle

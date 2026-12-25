@@ -1100,6 +1100,167 @@ export interface ProjectNoteAttachment {
   createdAt: number;
 }
 
+/* ---------------------------------------------------------- work tenders */
+
+/**
+ * Work given to a mestry (a labour contractor) on a project.
+ *
+ * A site lets its labour two ways and usually both at once: rate work, paid
+ * by what was built (brick work by the cubic metre, steel by the kilo), and
+ * NMR, paid by the head per day. The tender is the agreement that fixes
+ * both price lists, and what is held back from every bill.
+ */
+export type TenderStatus = "active" | "closed";
+
+/** One priced item of rate work: "Brick work, m³, ₹1,200". */
+export interface TenderRateItem {
+  id: string;
+  description: string;
+  unit: string;
+  rate: number;
+}
+
+/** One NMR category and its day wage: "Mason, ₹1,500 a day". */
+export interface TenderWageRate {
+  id: string;
+  category: string;
+  dayRate: number;
+}
+
+export interface WorkTender {
+  id: string;
+  orgId: string;
+  projectId: string;
+  /** Short reference, unique on the project: WT-01. */
+  code: string;
+  mestryName: string;
+  mestryPhone?: string;
+  mestryAddress?: string;
+  /**
+   * The mestry's own app login, when he enters his crew himself. Absent
+   * when the site office keeps his book for him.
+   */
+  mestryUserId?: string;
+  /** Who checks the mestry's day sheets before they go for approval. */
+  siteEngineerId?: string;
+  /** What was let: "Civil — brick work & RCC". */
+  natureOfWork: string;
+  rateItems: TenderRateItem[];
+  wageRates: TenderWageRate[];
+  /** Held back from each bill until the work is accepted (the 5%). */
+  retentionPct: number;
+  /** Income tax deducted at source on each bill. */
+  tdsPct: number;
+  /** Hours that make one NMR day; shorter or longer timings pay pro rata. */
+  dayHours: number;
+  startDate?: string;
+  endDate?: string;
+  status: TenderStatus;
+  notes?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** "Rate work" labour is recorded but paid through out-turn; NMR is paid by the day. */
+export type LabourBasis = "rate" | "nmr";
+
+export interface TenderLabourLine {
+  id: string;
+  category: string;
+  persons: number;
+  /** HH:MM, 24-hour. */
+  start: string;
+  end: string;
+  breakMinutes: number;
+  basis: LabourBasis;
+}
+
+export interface TenderWorkLine {
+  id: string;
+  /** The rate item this quantity is paid at. */
+  rateItemId: string;
+  qty: number;
+  /** Where on the site: "Block B, Level 2 columns". */
+  location?: string;
+}
+
+/**
+ * Where a day sheet is in its sign-off — the DLR's signature row.
+ *
+ *   draft      the mestry is still filling it in; nobody else sees it
+ *   submitted  the mestry has signed; waiting for the site engineer
+ *   verified   the site engineer has checked heads and work
+ *   approved   the manager has passed it; only these go on a bill
+ *   returned   sent back to the mestry with a note
+ */
+export type DayLogStatus = "draft" | "submitted" | "verified" | "approved" | "returned";
+
+/** One mestry's day: who turned up, for how long, and what they built. */
+export interface TenderDayLog {
+  id: string;
+  orgId: string;
+  tenderId: string;
+  projectId: string;
+  /** YYYY-MM-DD. */
+  date: string;
+  labour: TenderLabourLine[];
+  work: TenderWorkLine[];
+  remarks?: string;
+  recordedBy: string;
+  /** Absent on sheets the office recorded before the sign-off flow: approved. */
+  status?: DayLogStatus;
+  submittedBy?: string;
+  submittedAt?: number;
+  verifiedBy?: string;
+  verifiedAt?: number;
+  approvedBy?: string;
+  approvedAt?: number;
+  returnedBy?: string;
+  returnedAt?: number;
+  /** Why it went back — shown to the mestry until he resubmits. */
+  returnNote?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type TenderBillStatus = "draft" | "approved" | "paid";
+
+/**
+ * A payment period for one tender — the weekly payment list.
+ *
+ * The figures are stored, not only derived: once approved a bill is a
+ * commercial document, and correcting a day's entry next month must not
+ * quietly change what was paid last month.
+ */
+export interface TenderBill {
+  id: string;
+  orgId: string;
+  tenderId: string;
+  projectId: string;
+  /** Running number per tender: RA bill 1, 2, 3… */
+  number: number;
+  from: string;
+  to: string;
+  dayLogIds: string[];
+  outturn: number;
+  nmr: number;
+  retentionPct: number;
+  retention: number;
+  advance: number;
+  otherDeductions: number;
+  otherNote?: string;
+  tdsPct: number;
+  tds: number;
+  payable: number;
+  status: TenderBillStatus;
+  approvedBy?: string;
+  approvedAt?: number;
+  paidAt?: number;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /* ------------------------------------------------------------------ store */
 
 export interface Session {
@@ -1136,6 +1297,10 @@ export interface WorkforceState {
   groupAttendanceMembers: GroupAttendanceMember[];
   projectNotes: ProjectNote[];
   noteAttachments: ProjectNoteAttachment[];
+  /* mestry work tenders */
+  workTenders: WorkTender[];
+  tenderDayLogs: TenderDayLog[];
+  tenderBills: TenderBill[];
   permissions: Permissions;
   settings: Settings;
   session: Session | null;

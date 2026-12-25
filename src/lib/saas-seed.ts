@@ -37,6 +37,7 @@ const feat = (on: Array<keyof FeatureSet>): FeatureSet => ({
   voiceNotes: false,
   petrolAllowance: false,
   foodAllowance: false,
+  workTenders: false,
   performance: false,
   advancedReports: false,
   dataExport: false,

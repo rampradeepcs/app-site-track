@@ -26,7 +26,7 @@ import { useWorkforce } from "@/lib/store";
 import { isForMe } from "@/lib/notify";
 import { useNotificationPrefs, wants } from "@/lib/notification-prefs";
 
-import { IBell, ICamera, IChart, IChevronR, IClipboard, IClock, IFile, IMapPin, INav, ISettings, IUsers, IWallet } from "@/components/WfIcons";
+import { IBell, ICamera, IChart, IChevronR, IClipboard, IClock, IFile, IHardHat, IMapPin, INav, ISettings, IUsers, IWallet } from "@/components/WfIcons";
 
 export default function MorePage() {
   const { state, currentUser } = useWorkforce();
@@ -42,6 +42,7 @@ export default function MorePage() {
   const shiftsOn = useFeature("shifts");
   const payrollOn = useFeature("payroll");
   const petrolOn = useFeature("petrolAllowance");
+  const tendersOn = useFeature("workTenders");
 
   return (
     <div>
@@ -105,6 +106,20 @@ export default function MorePage() {
             </span>
             <IChevronR size={16} className="shrink-0 text-[var(--wf-faint)]" />
           </Link>
+          {tendersOn && (
+          <Link href="/manager/tenders" className="wf-row">
+            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--wf-fill-2)]">
+              <IHardHat size={18} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[0.92rem] font-semibold">Work tenders</span>
+              <span className="block truncate text-[0.72rem] text-[var(--wf-muted)]">
+                Mestry rates, daily labour & out-turn, bills
+              </span>
+            </span>
+            <IChevronR size={16} className="shrink-0 text-[var(--wf-faint)]" />
+          </Link>
+          )}
           <Link href="/manager/group-attendance" className="wf-row">
             <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-[var(--wf-fill-2)]">
               <ICamera size={18} />

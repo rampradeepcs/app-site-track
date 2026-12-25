@@ -385,6 +385,83 @@ export type ProjectNoteAttachmentRow = {
   created_at: string;
 };
 
+/* Mestry work tenders (20261113120000_mestry_work_tenders.sql). */
+export type WorkTenderRow = {
+  id: string;
+  org_id: string;
+  project_id: string;
+  code: string;
+  mestry_name: string;
+  mestry_phone: string | null;
+  mestry_address: string | null;
+  mestry_user_id: string | null;
+  site_engineer_id: string | null;
+  nature_of_work: string;
+  rate_items: unknown;
+  wage_rates: unknown;
+  retention_pct: number;
+  tds_pct: number;
+  day_hours: number;
+  start_date: string | null;
+  end_date: string | null;
+  status: "active" | "closed";
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TenderDayLogRow = {
+  id: string;
+  org_id: string;
+  tender_id: string;
+  project_id: string;
+  log_date: string;
+  labour: unknown;
+  work: unknown;
+  remarks: string | null;
+  recorded_by: string | null;
+  status: "draft" | "submitted" | "verified" | "approved" | "returned";
+  submitted_by: string | null;
+  submitted_at: string | null;
+  verified_by: string | null;
+  verified_at: string | null;
+  approved_by: string | null;
+  approved_at: string | null;
+  returned_by: string | null;
+  returned_at: string | null;
+  return_note: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type TenderBillRow = {
+  id: string;
+  org_id: string;
+  tender_id: string;
+  project_id: string;
+  number: number;
+  period_from: string;
+  period_to: string;
+  day_log_ids: string[];
+  outturn: number;
+  nmr: number;
+  retention_pct: number;
+  retention: number;
+  advance: number;
+  other_deductions: number;
+  other_note: string | null;
+  tds_pct: number;
+  tds: number;
+  payable: number;
+  status: "draft" | "approved" | "paid";
+  approved_by: string | null;
+  approved_at: string | null;
+  paid_at: string | null;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 type Table<Row> = {
   Row: Row;
   Insert: Partial<Row>;
@@ -428,6 +505,9 @@ export type Database = {
       group_attendance_members: Table<GroupAttendanceMemberRow>;
       project_notes: Table<ProjectNoteRow>;
       project_note_attachments: Table<ProjectNoteAttachmentRow>;
+      work_tenders: Table<WorkTenderRow>;
+      tender_day_logs: Table<TenderDayLogRow>;
+      tender_bills: Table<TenderBillRow>;
     };
     // Canonical "empty" form used by `supabase gen types`; `Record<string, never>`
     // does not satisfy GenericSchema and silently collapses Insert to `never`.

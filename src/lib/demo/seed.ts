@@ -47,7 +47,13 @@ import type {
   ProjectNoteAttachment,
   NotePriority,
   NoteVisibility,
+  TenderBill,
+  TenderDayLog,
+  TenderLabourLine,
+  TenderWorkLine,
+  WorkTender,
 } from "../types";
+import { billFigures, sumDays } from "../tenders";
 import type { Invoice, Organization, PlatformState, Subscription } from "../saas-types";
 import { seedPlatform } from "../saas-seed";
 import { buildPortfolio } from "./portfolio";
@@ -494,6 +500,27 @@ export function buildDemoData(now = Date.now()): DemoData {
       supervisorRating: 88,
     },
     30_000,
+    "demo-shift-general",
+  );
+
+  // The mestry signs in to keep his own daily labour book. He is a labour
+  // contractor, not on the company's payroll, so he has no salary here.
+  addUser(
+    {
+      id: DEMO_IDS.mestry,
+      name: "Madhavan",
+      role: "employee",
+      designation: "Mestry",
+      department: "Civil",
+      phone: "9842011223",
+      email: "madhavan@abcinfra.demo",
+      status: "active",
+      projectIds: [metro.id],
+      shiftStart: 9 * 60,
+      shiftEnd: 18 * 60,
+      avatarHue: 22,
+    },
+    0,
     "demo-shift-general",
   );
 
@@ -1129,7 +1156,9 @@ export function buildDemoData(now = Date.now()): DemoData {
     // bought, which is what drives the adoption half of the health score.
     // Comfortably under the 80% mark that flags a client as near its limit.
     limitOverrides: { employees: 70, projects: 25, storageGb: 500 },
-    featureOverrides: {},
+    // Work tenders is in no plan; the demo tenant has it switched on for it
+    // alone, the way a Super Admin enables it for one client.
+    featureOverrides: { workTenders: true },
     creditBalance: 0,
     onLimitReached: "warn",
     notes: "Enterprise agreement — demonstration tenant.",
@@ -1451,6 +1480,232 @@ export function buildDemoData(now = Date.now()): DemoData {
       "General", "normal", "project-team", { status: "done" }),
   ];
 
+  /* ------------------------------------------------- mestry work tenders */
+
+  // The site's own labour book: three mestries, two weeks of day sheets, one
+  // bill paid and one approved, and this week's days still to be billed.
+  const tr = rng(20261113);
+  const mkTender = (
+    id: string,
+    projectId: string,
+    code: string,
+    mestryName: string,
+    mestryPhone: string,
+    natureOfWork: string,
+    rateItems: WorkTender["rateItems"],
+    wageRates: WorkTender["wageRates"],
+  ): WorkTender => ({
+    id,
+    orgId,
+    projectId,
+    code,
+    mestryName,
+    mestryPhone,
+    mestryAddress: "Ambattur, Chennai",
+    natureOfWork,
+    rateItems,
+    wageRates,
+    retentionPct: 5,
+    tdsPct: 1,
+    dayHours: 8,
+    startDate: dateISO(new Date(now - 40 * DAY)),
+    status: "active",
+    createdAt: now - 40 * DAY,
+    updatedAt: now - 40 * DAY,
+  });
+  const workTenders: WorkTender[] = [
+    {
+      ...mkTender("demo-wt-1", metro.id, "WT-01", "Madhavan", "9842011223",
+      "Civil — brick work & RCC",
+      [
+        { id: "demo-wt-1-bw", description: "Brick work", unit: "m³", rate: 1200 },
+        { id: "demo-wt-1-rcc", description: "RCC", unit: "m³", rate: 1500 },
+        { id: "demo-wt-1-pl", description: "Inner plastering", unit: "m²", rate: 95 },
+      ],
+      [
+        { id: "demo-wt-1-m", category: "Mason", dayRate: 1500 },
+        { id: "demo-wt-1-mc", category: "Man coolie", dayRate: 1000 },
+        { id: "demo-wt-1-fc", category: "Female coolie", dayRate: 750 },
+        { id: "demo-wt-1-ch", category: "Carpenter helper", dayRate: 700 },
+        { id: "demo-wt-1-fh", category: "Fitter helper", dayRate: 800 },
+        { id: "demo-wt-1-eh", category: "Electrician helper", dayRate: 800 },
+      ]),
+      // Madhavan enters his own crew; Karthik checks it; Suresh approves.
+      mestryUserId: DEMO_IDS.mestry,
+      siteEngineerId: DEMO_IDS.supervisor,
+    },
+    mkTender("demo-wt-2", metro.id, "WT-02", "Ravi", "9790033445",
+      "Shuttering & reinforcement",
+      [
+        { id: "demo-wt-2-sh", description: "Shuttering", unit: "m²", rate: 300 },
+        { id: "demo-wt-2-st", description: "Steel (reinforcement)", unit: "kg", rate: 10 },
+      ],
+      [
+        { id: "demo-wt-2-c", category: "Carpenter", dayRate: 900 },
+        { id: "demo-wt-2-ch", category: "Carpenter helper", dayRate: 700 },
+        { id: "demo-wt-2-b", category: "Bar bender", dayRate: 1500 },
+        { id: "demo-wt-2-bh", category: "Bar bender helper", dayRate: 800 },
+      ]),
+    mkTender("demo-wt-3", tower.id, "WT-01", "Abhi", "9003055667",
+      "Painting — internal & external",
+      [{ id: "demo-wt-3-pt", description: "Painting (2 coats)", unit: "m²", rate: 38 }],
+      [
+        { id: "demo-wt-3-p", category: "Painter", dayRate: 1200 },
+        { id: "demo-wt-3-ph", category: "Painter helper", dayRate: 1000 },
+      ]),
+  ];
+
+  const tenderDayLogs: TenderDayLog[] = [];
+  const lab = (
+    key: string,
+    category: string,
+    persons: number,
+    basis: TenderLabourLine["basis"],
+    end = "18:00",
+  ): TenderLabourLine => ({
+    id: key,
+    category,
+    persons,
+    start: "09:00",
+    end,
+    // A half day (to 1 pm) runs without the lunch break.
+    breakMinutes: end === "13:00" ? 0 : 60,
+    basis,
+  });
+  for (let back = 13; back >= 0; back--) {
+    const d = new Date(now - back * DAY);
+    if (d.getDay() === 0) continue; // Sunday off
+    const date = dateISO(d);
+    const n = (lo: number, hi: number) => lo + Math.floor(tr() * (hi - lo + 1));
+    const q = (lo: number, hi: number, step = 0.5) =>
+      Math.round((lo + tr() * (hi - lo)) / step) * step;
+    const mk = (tender: WorkTender, labour: TenderLabourLine[], work: TenderWorkLine[], remarks?: string) =>
+      tenderDayLogs.push({
+        id: `demo-tdl-${tender.id.slice(-1)}-${back}`,
+        orgId,
+        tenderId: tender.id,
+        projectId: tender.projectId,
+        date,
+        labour,
+        work,
+        remarks,
+        recordedBy: DEMO_IDS.projectManager,
+        createdAt: at(date, 18 * 60),
+        updatedAt: at(date, 18 * 60),
+      });
+    const k = (t: string) => `${t}-${back}`;
+    mk(workTenders[0],
+      [
+        lab(k("m"), "Mason", n(3, 5), "rate"),
+        lab(k("mc"), "Man coolie", n(4, 6), "rate"),
+        lab(k("fc"), "Female coolie", n(2, 4), "nmr", back % 3 === 0 ? "13:00" : "18:00"),
+      ],
+      [
+        { id: k("w1"), rateItemId: "demo-wt-1-bw", qty: q(8, 13), location: "Block B, Level 2" },
+        ...(back % 4 === 1
+          ? [{ id: k("w2"), rateItemId: "demo-wt-1-rcc", qty: q(6, 12), location: "Tie beam, grid C" }]
+          : []),
+        ...(back % 5 === 2
+          ? [{ id: k("w3"), rateItemId: "demo-wt-1-pl", qty: q(40, 90, 1), location: "Level 1 rooms" }]
+          : []),
+      ],
+      back % 3 === 0 ? "Female coolies half day — curing only." : undefined);
+    mk(workTenders[1],
+      [
+        lab(k("c"), "Carpenter", n(3, 4), "rate"),
+        lab(k("ch"), "Carpenter helper", n(2, 3), "rate"),
+        lab(k("b"), "Bar bender", n(2, 3), "rate"),
+        lab(k("bh"), "Bar bender helper", n(1, 2), "nmr"),
+      ],
+      [
+        { id: k("w1"), rateItemId: "demo-wt-2-sh", qty: q(18, 40, 1), location: "Columns, Level 3" },
+        { id: k("w2"), rateItemId: "demo-wt-2-st", qty: q(450, 900, 10), location: "Slab, Level 3" },
+      ]);
+    if (back <= 8) {
+      mk(workTenders[2],
+        [
+          lab(k("p"), "Painter", n(3, 4), "rate"),
+          lab(k("ph"), "Painter helper", n(1, 2), "nmr"),
+        ],
+        [{ id: k("w1"), rateItemId: "demo-wt-3-pt", qty: q(120, 220, 5), location: "East elevation" }]);
+    }
+  }
+
+  /*
+   * Madhavan keeps WT-01's book himself now. Today's sheet is his to fill
+   * in; yesterday's he submitted and Karthik has not checked yet; the day
+   * before, Karthik verified and it waits for Suresh's approval. Everything
+   * older went through the office and is approved.
+   */
+  {
+    const today = dateISO(new Date(now));
+    const wt1 = tenderDayLogs
+      .filter((l) => l.tenderId === "demo-wt-1")
+      .sort((a, b) => (a.date < b.date ? 1 : -1));
+    const todays = wt1.find((l) => l.date === today);
+    if (todays) tenderDayLogs.splice(tenderDayLogs.indexOf(todays), 1);
+    const [yesterday, dayBefore] = wt1.filter((l) => l.date !== today);
+    for (const [log, verified] of [
+      [yesterday, false],
+      [dayBefore, true],
+    ] as const) {
+      if (!log) continue;
+      const submittedAt = at(log.date, 18 * 60 + 20);
+      Object.assign(log, {
+        recordedBy: DEMO_IDS.mestry,
+        status: verified ? "verified" : "submitted",
+        submittedBy: DEMO_IDS.mestry,
+        submittedAt,
+        verifiedBy: verified ? DEMO_IDS.supervisor : undefined,
+        verifiedAt: verified ? submittedAt + 50 * 60 : undefined,
+        updatedAt: verified ? submittedAt + 50 * 60 : submittedAt,
+      } satisfies Partial<TenderDayLog>);
+    }
+  }
+
+  const tenderBills: TenderBill[] = [];
+  const mkBill = (
+    tender: WorkTender,
+    number: number,
+    fromBack: number,
+    toBack: number,
+    status: TenderBill["status"],
+    advance: number,
+  ) => {
+    const from = dateISO(new Date(now - fromBack * DAY));
+    const to = dateISO(new Date(now - toBack * DAY));
+    const logs = tenderDayLogs.filter((l) => l.tenderId === tender.id && l.date >= from && l.date <= to);
+    const fig = billFigures(tender, sumDays(tender, logs), { advance, otherDeductions: 0 });
+    tenderBills.push({
+      id: `demo-tbl-${tender.id.slice(-1)}-${number}`,
+      orgId,
+      tenderId: tender.id,
+      projectId: tender.projectId,
+      number,
+      from,
+      to,
+      dayLogIds: logs.map((l) => l.id),
+      outturn: fig.outturn,
+      nmr: fig.nmr,
+      retentionPct: tender.retentionPct,
+      retention: fig.retention,
+      advance: fig.advance,
+      otherDeductions: 0,
+      tdsPct: tender.tdsPct,
+      tds: fig.tds,
+      payable: fig.payable,
+      status,
+      approvedBy: DEMO_IDS.projectManager,
+      approvedAt: at(to, 19 * 60),
+      paidAt: status === "paid" ? at(to, 19 * 60) + DAY : undefined,
+      createdBy: DEMO_IDS.projectManager,
+      createdAt: at(to, 18 * 60 + 30),
+      updatedAt: at(to, 19 * 60),
+    });
+  };
+  mkBill(workTenders[0], 1, 13, 7, "paid", 10_000);
+  mkBill(workTenders[1], 1, 13, 7, "approved", 5_000);
+
   const workforce: WorkforceState = {
     version: SEED_VERSION,
     users,
@@ -1501,6 +1756,9 @@ export function buildDemoData(now = Date.now()): DemoData {
     groupAttendanceMembers,
     projectNotes,
     noteAttachments,
+    workTenders,
+    tenderDayLogs,
+    tenderBills,
     permissions: {
       location: "granted",
       camera: "granted",
